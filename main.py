@@ -226,6 +226,7 @@ def cloudflare_json(prompt):
                     generated = generated[first:last + 1]
 
             data = json.loads(generated)
+            data = normalize_generated_script(data)
             validate_script(data)
             log(f"Fresh script generated with Cloudflare model {model}")
             return data
@@ -238,7 +239,8 @@ def cloudflare_json(prompt):
                     f"validation: {last_error}. Generate a completely corrected JSON script. "
                     "The combined narration across all scene text fields MUST contain "
                     "140-180 words; aim for 155-165 words. Use 6-8 scenes. Count the words "
-                    "before returning. Return JSON only."
+                    "before returning. Use exactly these four top-level keys and no others: "
+                    "story_title, scenes, summary, tags. Return JSON only."
                 )
                 log(f"Script attempt {attempt + 1} failed validation/API parsing: {last_error}")
                 time.sleep(3 * (attempt + 1))
@@ -252,6 +254,55 @@ def cloudflare_json(prompt):
         "Check the model, token permissions, free-plan allowance, and Cloudflare status. "
         f"Last error: {last_error}"
     )
+
+
+def normalize_generated_script(data):
+    """
+    Correct harmless model-output variations.
+    Extra JSON keys are discarded; overlong narration is shortened to 165 words.
+    Missing required keys and under-length scripts still trigger a fresh AI attempt.
+    """
+    if not isinstance(data, dict):
+        raise ValueError("script must be a JSON object")
+
+    required = {"story_title", "scenes", "summary", "tags"}
+    missing = required - set(data)
+    if missing:
+        raise ValueError(f"script is missing required keys: {sorted(missing)}")
+
+    # Ignore optional fields the model may add; the renderer only needs these four.
+    data = {key: data[key] for key in required}
+
+    if not isinstance(data["scenes"], list):
+        raise ValueError("scenes must be a list")
+
+    for scene in data["scenes"]:
+        if not isinstance(scene, dict):
+            raise ValueError("each scene must be an object")
+        if not isinstance(scene.get("text"), str):
+            raise ValueError("scene narration must be text")
+        if not isinstance(scene.get("keywords"), str):
+            raise ValueError("scene visual keywords must be text")
+
+    count = sum(len(scene["text"].split()) for scene in data["scenes"])
+    if count > 180:
+        target = 165
+        while count > target:
+            candidates = [
+                (len(scene["text"].split()), index)
+                for index, scene in enumerate(data["scenes"])
+                if len(scene["text"].split()) > 1
+            ]
+            if not candidates:
+                break
+            _, index = max(candidates)
+            words = data["scenes"][index]["text"].split()
+            words.pop()
+            data["scenes"][index]["text"] = " ".join(words)
+            count -= 1
+        log(f"Trimmed overlong narration to {count} words.")
+
+    return data
 
 
 def validate_script(data):
