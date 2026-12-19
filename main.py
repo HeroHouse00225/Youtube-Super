@@ -448,7 +448,7 @@ def render_game_scenes(scenes, style, seed, audio_path, words, final_path):
         segment = TMP / f"seg{index}.mp4"
 
         run([
-            "ffmpeg", "-y", "-framerate", "12", "-i", str(frame_pattern),
+            "ffmpeg", "-y", "-framerate", "12", "-start_number", "1", "-i", str(frame_pattern),
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "25",
             "-pix_fmt", "yuv420p", str(loop_clip)
         ])
