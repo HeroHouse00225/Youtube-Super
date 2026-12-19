@@ -104,12 +104,22 @@ def log(msg):
 
 def run(cmd, cwd=None):
     result = subprocess.run(
-        cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        cmd,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True
     )
+
+    output = result.stdout or ""
+
     if result.returncode != 0:
-        print(result.stderr[-2500:], file=sys.stderr)
-        raise RuntimeError(f"Command failed: {' '.join(str(c) for c in cmd[:3])} ...")
-    return result.stdout
+        print(output[-5000:], file=sys.stderr)
+        raise RuntimeError(
+            f"Command failed: {' '.join(str(c) for c in cmd[:3])} ..."
+        )
+
+    return output
 
 
 def probe_duration(path):
@@ -440,10 +450,14 @@ def render_game_scenes(scenes, style, seed, audio_path, words, final_path):
 
     log(f"Rendering original {style} 3D game scenes with Blender...")
 
-    blender_output = run([
-        blender, "-b", "--python", str(renderer_script), "--",
-        str(scene_json), style, str(seed), str(image_dir)
-    ])
+   blender_output = run([
+    blender,
+    "-b",
+    "--python-exit-code", "1",
+    "--python", str(renderer_script),
+    "--",
+    str(scene_json), style, str(seed), str(image_dir)
+])
 
     if blender_output.strip():
         print(blender_output, flush=True)
