@@ -3,6 +3,8 @@ name: Make and upload a video
 on:
   schedule:
     - cron: "30 12 * * *"
+    - cron: "30 16 * * *"
+
   workflow_dispatch:
     inputs:
       series:
@@ -21,13 +23,17 @@ jobs:
   post:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+
     env:
-      DRY_RUN: ${{ github.event.inputs.dry_run }}
-      SERIES: ${{ github.event.inputs.series }}
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+      SERIES: ${{ github.event.inputs.series || '' }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_MODEL: "@cf/google/gemma-4-26b-a4b-it"
       PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
       YT_TOKEN_JSON: ${{ secrets.YT_TOKEN_JSON }}
       YT_PRIVACY: ${{ vars.YT_PRIVACY || 'private' }}
+
     steps:
       - uses: actions/checkout@v4
 
