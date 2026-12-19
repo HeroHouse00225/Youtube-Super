@@ -170,11 +170,9 @@ def render_one(scene, idx, style, seed, out):
     cam.rotation_euler=direction.to_track_quat('-Z','Y').to_euler(); cam.data.lens=48
     bpy.context.scene.camera=cam
     scene_bpy=bpy.context.scene
-    try:
-        scene_bpy.render.engine='BLENDER_EEVEE_NEXT'
-    except Exception:
-        scene_bpy.render.engine='BLENDER_EEVEE'
-        scene_bpy.eevee.use_gtao=True; scene_bpy.eevee.gtao_distance=3; scene_bpy.eevee.gtao_factor=1.35
+    
+scene_bpy.render.engine = 'BLENDER_EEVEE'
+
     scene_bpy.render.resolution_x=720; scene_bpy.render.resolution_y=1280; scene_bpy.render.resolution_percentage=100
     scene_bpy.render.image_settings.file_format='PNG'; scene_bpy.render.film_transparent=False
     scene_bpy.render.fps=12; scene_bpy.frame_start=1; scene_bpy.frame_end=24
