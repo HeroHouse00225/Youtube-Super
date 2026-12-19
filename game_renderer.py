@@ -169,15 +169,21 @@ def render_one(scene, idx, style, seed, out):
     target=Vector((0,0,1.35)); direction=target- cam.location
     cam.rotation_euler=direction.to_track_quat('-Z','Y').to_euler(); cam.data.lens=48
     bpy.context.scene.camera=cam
-    scene_bpy=bpy.context.scene
-    
-scene_bpy.render.engine = 'BLENDER_EEVEE'
-
-    scene_bpy.render.resolution_x=720; scene_bpy.render.resolution_y=1280; scene_bpy.render.resolution_percentage=100
-    scene_bpy.render.image_settings.file_format='PNG'; scene_bpy.render.film_transparent=False
-    scene_bpy.render.fps=12; scene_bpy.frame_start=1; scene_bpy.frame_end=24
-    scene_bpy.world.color=(.018,.022,.035) if horror else (.10,.12,.16)
-    scene_bpy.view_settings.view_transform='Standard'; scene_bpy.view_settings.look='Medium High Contrast'; scene_bpy.view_settings.exposure=0; scene_bpy.view_settings.gamma=1
+    scene_bpy = bpy.context.scene
+    scene_bpy.render.engine = 'BLENDER_EEVEE'
+    scene_bpy.render.resolution_x = 720
+    scene_bpy.render.resolution_y = 1280
+    scene_bpy.render.resolution_percentage = 100
+    scene_bpy.render.image_settings.file_format = 'PNG'
+    scene_bpy.render.film_transparent = False
+    scene_bpy.render.fps = 12
+    scene_bpy.frame_start = 1
+    scene_bpy.frame_end = 24
+    scene_bpy.world.color = (.018, .022, .035) if horror else (.10, .12, .16)
+    scene_bpy.view_settings.view_transform = 'Standard'
+    scene_bpy.view_settings.look = 'Medium High Contrast'
+    scene_bpy.view_settings.exposure = 0
+    scene_bpy.view_settings.gamma = 1
     os.makedirs(out,exist_ok=True)
     out_abs = os.path.abspath(out)
 
