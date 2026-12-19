@@ -99,7 +99,9 @@ Rules:
 - Completely original. No real people, brands, or copyrighted characters.
 - No graphic gore, no explicit sexual content, no hate, nothing that encourages self-harm.
 - Spoken style: simple words, short sentences, strong hook in the very first sentence.
-- Total narration between 140 and 180 words across all scenes.
+- Total narration between 140 and 180 words across all scenes. Aim for 155-165 words.
+- Count the narration words before returning the JSON. Do not include titles, summaries, tags, or keywords in that count.
+- The JSON must have exactly the four top-level keys shown below. Do not add any other top-level keys.
 Return ONLY valid JSON with exactly these keys:
 {
   "story_title": "short catchy title, under 60 characters, no hashtags",
@@ -152,127 +154,139 @@ def save_state(state):
 DEFAULT_CF_MODEL = "@cf/google/gemma-4-26b-a4b-it"
 
 
+def _extract_json_object(generated):
+    """Extract a JSON object from a model response, including fenced output."""
+    if not isinstance(generated, str) or not generated.strip():
+        raise ValueError("Cloudflare returned empty script text")
+    text = generated.strip()
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text,
+                  flags=re.IGNORECASE | re.MULTILINE).strip()
+    first = text.find("{")
+    last = text.rfind("}")
+    if first < 0 or last <= first:
+        raise ValueError("The AI response did not contain a JSON object")
+    return json.loads(text[first:last + 1])
+
+
+def _normalise_script(data):
+    """Normalise common harmless key variations without inventing story content."""
+    if not isinstance(data, dict):
+        raise ValueError("script must be a JSON object")
+
+    def first_value(*names):
+        for name in names:
+            value = data.get(name)
+            if value is not None:
+                return value
+        return None
+
+    title = first_value("story_title", "title", "video_title", "name")
+    summary = first_value("summary", "story_summary", "continuity_summary", "description")
+    scenes = first_value("scenes", "story_scenes", "script", "segments")
+    tags = first_value("tags", "hashtags", "keywords", "video_tags")
+
+    if isinstance(scenes, list):
+        fixed_scenes = []
+        for scene in scenes:
+            if not isinstance(scene, dict):
+                fixed_scenes.append(scene)
+                continue
+            fixed_scenes.append({
+                "text": scene.get("text", scene.get("narration", scene.get("voiceover", scene.get("script")))),
+                "keywords": scene.get("keywords", scene.get("visual_keywords", scene.get("footage_keywords", scene.get("visual")))),
+            })
+        scenes = fixed_scenes
+
+    # Keep only the four fields consumed by the rest of this program.
+    return {
+        "story_title": title,
+        "scenes": scenes,
+        "summary": summary if isinstance(summary, str) else "",
+        "tags": tags,
+    }
+
+
 def cloudflare_json(prompt):
-    """Generate a script through Workers AI, with one correction attempt."""
+    """Generate and validate a fresh script through Workers AI; never use paid fallback."""
     account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
     token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
     model = os.environ.get("CLOUDFLARE_MODEL", DEFAULT_CF_MODEL).strip()
 
     if not account_id or not token:
-        raise RuntimeError(
-            "Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN."
-        )
+        raise RuntimeError("Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN.")
     if not model.startswith("@cf/"):
         raise RuntimeError("CLOUDFLARE_MODEL must begin with @cf/.")
 
-    url = (
-        "https://api.cloudflare.com/client/v4/accounts/"
-        f"{account_id}/ai/run/{model}"
-    )
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
-    }
+    url = ("https://api.cloudflare.com/client/v4/accounts/" f"{account_id}/ai/run/{model}")
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
-    current_prompt = prompt
+    current_prompt = prompt + "\n\nOUTPUT REQUIREMENTS: Return one JSON object only. It must contain exactly four top-level keys: story_title, scenes, summary, tags. Use 6 to 8 scenes. Each scene must contain exactly text and keywords. Aim for 155 to 165 narration words in total. Count the words before responding."
     last_error = None
 
-    for attempt in range(2):
-        log(f"Generating script (attempt {attempt + 1}/2)...")
-
+    for attempt in range(3):
+        log(f"Generating script (attempt {attempt + 1}/3)...")
         payload = {
             "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        "You are an expert original YouTube Shorts scriptwriter. "
-                        "Follow the requested format exactly. Return only valid JSON."
-                    ),
-                },
+                {"role": "system", "content": (
+                    "You write original YouTube Shorts scripts. Obey the requested JSON schema exactly. "
+                    "Do not add commentary, markdown, or extra keys. Return valid JSON only."
+                )},
                 {"role": "user", "content": current_prompt},
             ],
-            "temperature": 0.8,
-            "max_tokens": 2400,
+            "temperature": 0.65,
+            "max_tokens": 3000,
             "chat_template_kwargs": {"enable_thinking": False},
         }
 
         try:
-            response = requests.post(
-                url, headers=headers, json=payload, timeout=180
-            )
-
+            response = requests.post(url, headers=headers, json=payload, timeout=180)
             if response.status_code != 200:
-                last_error = (
-                    f"HTTP {response.status_code}: {response.text[:500]}"
-                )
+                last_error = f"HTTP {response.status_code}: {response.text[:700]}"
                 if response.status_code not in (408, 429, 500, 502, 503, 504):
                     break
-                if attempt == 0:
-                    time.sleep(8)
+                if attempt < 2:
+                    time.sleep(8 * (attempt + 1))
                 continue
 
             body = response.json()
             result = body.get("result") or {}
             generated = result.get("response")
-
             if not generated:
                 choices = result.get("choices") or body.get("choices") or []
                 if choices:
-                    generated = (
-                        choices[0].get("message", {}).get("content")
-                        or choices[0].get("text")
-                    )
+                    generated = (choices[0].get("message", {}).get("content")
+                                 or choices[0].get("text"))
 
-            if not isinstance(generated, str) or not generated.strip():
-                raise ValueError("Cloudflare returned empty script text.")
-
-            generated = re.sub(
-                r"^```(?:json)?\s*|\s*```$",
-                "",
-                generated.strip(),
-                flags=re.IGNORECASE | re.MULTILINE,
-            ).strip()
-
-            if not generated.startswith("{"):
-                first = generated.find("{")
-                last = generated.rfind("}")
-                if first >= 0 and last > first:
-                    generated = generated[first:last + 1]
-
-            data = json.loads(generated)
+            data = _normalise_script(_extract_json_object(generated))
             validate_script(data)
-
             log(f"Fresh script generated with Cloudflare model {model}")
             return data
 
         except Exception as exc:
             last_error = str(exc)
             log(f"Script attempt failed: {last_error}")
-
-            if attempt == 0:
+            if attempt < 2:
                 current_prompt = (
-                    prompt
-                    + "\n\nIMPORTANT CORRECTION: Your previous response "
-                    "did not satisfy the requirements. Generate a completely "
-                    "valid corrected JSON script. The combined narration in "
-                    "the scenes must contain 155 to 165 words. Count the words "
-                    "carefully. Do not produce fewer than 155 or more than 165 "
-                    "words. Keep 6 to 8 scenes and preserve every required "
-                    "JSON key. Return ONLY the corrected JSON."
+                    prompt + "\n\nYour previous response failed validation for this reason: "
+                    + last_error + "\nGenerate a corrected complete script now. Do not explain the correction. "
+                    "Return ONLY valid JSON with exactly these four top-level keys: story_title, scenes, summary, tags. "
+                    "The scenes array must have 6 to 8 objects, each with text and keywords. "
+                    "The combined scene text must contain 155 to 165 words. Count carefully. "
+                    "Use no extra top-level keys and no markdown fences."
                 )
 
     raise RuntimeError(
-        "Cloudflare could not generate a valid script after two attempts. "
+        "Cloudflare could not generate a valid script after three attempts. "
         "No paid fallback was attempted. Last error: " + str(last_error)
     )
-
 
 def validate_script(d):
     if not isinstance(d, dict):
         raise ValueError("script must be a JSON object")
     required = {"story_title", "scenes", "summary", "tags"}
-    if set(d) != required:
-        raise ValueError(f"script keys must be exactly {sorted(required)}")
+    missing = required - set(d)
+    if missing:
+        raise ValueError(f"script is missing required keys: {sorted(missing)}")
     if not isinstance(d["story_title"], str) or not d["story_title"].strip():
         raise ValueError("no title")
     if len(d["story_title"].strip()) > 60:
