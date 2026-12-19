@@ -170,12 +170,12 @@ def render_one(scene, idx, style, seed, out):
     cam.rotation_euler=direction.to_track_quat('-Z','Y').to_euler(); cam.data.lens=48
     bpy.context.scene.camera=cam
     scene_bpy=bpy.context.scene
-    try:
-        scene_bpy.render.engine='BLENDER_EEVEE_NEXT'
-    except Exception:
-        scene_bpy.render.engine='BLENDER_EEVEE'
-        scene_bpy.eevee.use_gtao=True; scene_bpy.eevee.gtao_distance=3; scene_bpy.eevee.gtao_factor=1.35
-    scene_bpy.render.resolution_x=720; scene_bpy.render.resolution_y=1280; scene_bpy.render.resolution_percentage=100
+    # Blender 5.0.1 on GitHub Actions exposes BLENDER_EEVEE, not
+    # BLENDER_EEVEE_NEXT. Avoid removed GTAO properties for compatibility.
+    scene_bpy.render.engine = 'BLENDER_EEVEE'
+    scene_bpy.render.resolution_x = 480
+    scene_bpy.render.resolution_y = 854
+    scene_bpy.render.resolution_percentage = 100
     scene_bpy.render.image_settings.file_format='PNG'; scene_bpy.render.film_transparent=False
     scene_bpy.render.fps=12; scene_bpy.frame_start=1; scene_bpy.frame_end=24
     scene_bpy.world.color=(.018,.022,.035) if horror else (.10,.12,.16)
@@ -192,18 +192,30 @@ def render_one(scene, idx, style, seed, out):
             except OSError:
                 pass
 
-    # Render stills explicitly instead of relying on Blender's animation
-    # filename handling. This guarantees the exact frame_%04d.png pattern
-    # consumed by main.py / FFmpeg.
+    # Render 8 samples across the full animation for a much faster cloud run.
+    # Numbering starts at 1 to match main.py's FFmpeg input pattern.
     scene_bpy.render.use_file_extension = True
-    for frame in range(scene_bpy.frame_start, scene_bpy.frame_end + 1):
-        scene_bpy.frame_set(frame)
-        frame_path = os.path.join(out_abs, f'frame_{frame:04d}.png')
+    total_frames = 8
+    source_frames = [
+        round(
+            scene_bpy.frame_start +
+            i * (scene_bpy.frame_end - scene_bpy.frame_start) /
+            (total_frames - 1)
+        )
+        for i in range(total_frames)
+    ]
+    for output_index, source_frame in enumerate(source_frames, start=1):
+        scene_bpy.frame_set(source_frame)
+        frame_path = os.path.join(out_abs, f'frame_{output_index:04d}.png')
         scene_bpy.render.filepath = frame_path
+        print(
+            f'Scene {idx + 1}: rendering frame {output_index}/{total_frames}',
+            flush=True
+        )
         bpy.ops.render.render(write_still=True)
         if not os.path.isfile(frame_path) or os.path.getsize(frame_path) == 0:
             raise RuntimeError(f'Blender did not create the expected frame: {frame_path}')
-    print(f'Created {scene_bpy.frame_end - scene_bpy.frame_start + 1} frames in {out_abs}', flush=True)
+    print(f'Completed scene {idx + 1}: {total_frames} frames', flush=True)
 
 
 def main():
