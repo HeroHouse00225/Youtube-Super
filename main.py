@@ -451,11 +451,7 @@ def render_game_scenes(scenes, style, seed, audio_path, words, final_path):
     log(f"Rendering original {style} 3D game scenes with Blender...")
 
    blender_output = run([
-    blender,
-    "-b",
-    "--python-exit-code", "1",
-    "--python", str(renderer_script),
-    "--",
+    blender,"-b","--python-exit-code", "1","--python", str(renderer_script),"--",
     str(scene_json), style, str(seed), str(image_dir)
 ])
 
