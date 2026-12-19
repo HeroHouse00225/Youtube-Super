@@ -181,8 +181,29 @@ def render_one(scene, idx, style, seed, out):
     scene_bpy.world.color=(.018,.022,.035) if horror else (.10,.12,.16)
     scene_bpy.view_settings.view_transform='Standard'; scene_bpy.view_settings.look='Medium High Contrast'; scene_bpy.view_settings.exposure=0; scene_bpy.view_settings.gamma=1
     os.makedirs(out,exist_ok=True)
-    scene_bpy.render.filepath=os.path.join(os.path.abspath(out),'frame_')
-    bpy.ops.render.render(animation=True)
+    out_abs = os.path.abspath(out)
+
+    # Remove stale frames so FFmpeg can never mistake files from an earlier run
+    # for output from this scene.
+    for filename in os.listdir(out_abs):
+        if filename.startswith('frame_') and filename.endswith('.png'):
+            try:
+                os.remove(os.path.join(out_abs, filename))
+            except OSError:
+                pass
+
+    # Render stills explicitly instead of relying on Blender's animation
+    # filename handling. This guarantees the exact frame_%04d.png pattern
+    # consumed by main.py / FFmpeg.
+    scene_bpy.render.use_file_extension = True
+    for frame in range(scene_bpy.frame_start, scene_bpy.frame_end + 1):
+        scene_bpy.frame_set(frame)
+        frame_path = os.path.join(out_abs, f'frame_{frame:04d}.png')
+        scene_bpy.render.filepath = frame_path
+        bpy.ops.render.render(write_still=True)
+        if not os.path.isfile(frame_path) or os.path.getsize(frame_path) == 0:
+            raise RuntimeError(f'Blender did not create the expected frame: {frame_path}')
+    print(f'Created {scene_bpy.frame_end - scene_bpy.frame_start + 1} frames in {out_abs}', flush=True)
 
 
 def main():
