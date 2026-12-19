@@ -422,33 +422,43 @@ def choose_visual_style(name, cfg, state):
 def render_game_scenes(scenes, style, seed, audio_path, words, final_path):
     blender = shutil.which("blender")
     if not blender:
-        raise RuntimeError("Blender is not installed. Install Blender in the GitHub Actions workflow.")
+        raise RuntimeError(
+            "Blender is not installed. Install Blender in the GitHub Actions workflow."
+        )
+
     scene_json = TMP / "scenes.json"
-    scene_json.write_text(json.dumps(scenes, ensure_ascii=False), encoding="utf-8")
+    scene_json.write_text(
+        json.dumps(scenes, ensure_ascii=False), encoding="utf-8"
+    )
+
     image_dir = TMP / "game_frames"
     image_dir.mkdir(parents=True, exist_ok=True)
+
     renderer_script = ROOT / "game_renderer.py"
     if not renderer_script.exists():
         raise RuntimeError("game_renderer.py is missing from the repository root.")
+
     log(f"Rendering original {style} 3D game scenes with Blender...")
-   blender_output = run([
-    blender, "-b", "--python", str(renderer_script), "--",
-    str(scene_json), style, str(seed), str(image_dir)
-])
 
-if blender_output.strip():
-    print(blender_output, flush=True)
+    blender_output = run([
+        blender, "-b", "--python", str(renderer_script), "--",
+        str(scene_json), style, str(seed), str(image_dir)
+    ])
 
-for index in range(len(scenes)):
-    folder = image_dir / f"scene_{index:02d}"
-    frames = sorted(folder.glob("frame_*.png")) if folder.exists() else []
+    if blender_output.strip():
+        print(blender_output, flush=True)
 
-    log(f"Scene {index}: found {len(frames)} PNG frames.")
+    # Verify that Blender actually created the expected PNG frames.
+    for index in range(len(scenes)):
+        folder = image_dir / f"scene_{index:02d}"
+        frames = sorted(folder.glob("frame_*.png")) if folder.exists() else []
 
-    if not frames:
-        raise RuntimeError(
-            f"Blender completed but produced no PNG frames in {folder}"
-        )
+        log(f"Scene {index}: found {len(frames)} PNG frames.")
+
+        if not frames:
+            raise RuntimeError(
+                f"Blender completed but produced no PNG frames in {folder}"
+            )
 
     duration = probe_duration(audio_path) + 0.5
     weights = [max(1, len(scene["text"].split())) for scene in scenes]
@@ -457,15 +467,20 @@ for index in range(len(scenes)):
 
     for index, weight in enumerate(weights):
         segment_duration = duration * weight / total
-        frame_pattern = image_dir / f"scene_{index:02d}" / "frame_%04d.png"
+
+        frame_pattern = (
+            image_dir / f"scene_{index:02d}" / "frame_%04d.png"
+        )
         loop_clip = TMP / f"loop{index}.mp4"
         segment = TMP / f"seg{index}.mp4"
 
         run([
-            "ffmpeg", "-y", "-framerate", "12", "-start_number", "1", "-i", str(frame_pattern),
+            "ffmpeg", "-y", "-framerate", "12",
+            "-start_number", "1", "-i", str(frame_pattern),
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "25",
             "-pix_fmt", "yuv420p", str(loop_clip)
         ])
+
         run([
             "ffmpeg", "-y", "-stream_loop", "-1", "-i", str(loop_clip),
             "-t", f"{segment_duration:.3f}",
@@ -474,18 +489,22 @@ for index in range(len(scenes)):
             "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "25",
             "-pix_fmt", "yuv420p", str(segment)
         ])
+
         segments.append(segment)
         log(f"  game scene {index + 1}/{len(scenes)} assembled")
 
     (TMP / "list.txt").write_text(
-        "".join(f"file '{path.name}'\n" for path in segments), encoding="utf-8"
+        "".join(f"file '{path.name}'\n" for path in segments),
+        encoding="utf-8"
     )
+
     run([
         "ffmpeg", "-y", "-f", "concat", "-safe", "0",
         "-i", "list.txt", "-c", "copy", "video.mp4"
     ], cwd=TMP)
 
     make_ass(words, TMP / "subs.ass")
+
     run([
         "ffmpeg", "-y", "-i", "video.mp4", "-i", Path(audio_path).name,
         "-vf", "subtitles=subs.ass", "-map", "0:v", "-map", "1:a",
@@ -493,6 +512,7 @@ for index in range(len(scenes)):
         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
         "-shortest", "-movflags", "+faststart", "final.mp4"
     ], cwd=TMP)
+
     final_path.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(TMP / "final.mp4"), str(final_path))
 
