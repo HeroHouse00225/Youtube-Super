@@ -43,8 +43,8 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - name: Install ffmpeg and fonts
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg blender fonts-dejavu-core
+      - name: Install ffmpeg, Blender and graphics libraries
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg blender fonts-dejavu-core libegl1 libegl-mesa0 libgl1
 
       - name: Install Python packages
         run: pip install -r requirements.txt
