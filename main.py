@@ -431,10 +431,24 @@ def render_game_scenes(scenes, style, seed, audio_path, words, final_path):
     if not renderer_script.exists():
         raise RuntimeError("game_renderer.py is missing from the repository root.")
     log(f"Rendering original {style} 3D game scenes with Blender...")
-    run([
-        blender, "-b", "--python", str(renderer_script), "--",
-        str(scene_json), style, str(seed), str(image_dir)
-    ])
+   blender_output = run([
+    blender, "-b", "--python", str(renderer_script), "--",
+    str(scene_json), style, str(seed), str(image_dir)
+])
+
+if blender_output.strip():
+    print(blender_output, flush=True)
+
+for index in range(len(scenes)):
+    folder = image_dir / f"scene_{index:02d}"
+    frames = sorted(folder.glob("frame_*.png")) if folder.exists() else []
+
+    log(f"Scene {index}: found {len(frames)} PNG frames.")
+
+    if not frames:
+        raise RuntimeError(
+            f"Blender completed but produced no PNG frames in {folder}"
+        )
 
     duration = probe_duration(audio_path) + 0.5
     weights = [max(1, len(scene["text"].split())) for scene in scenes]
