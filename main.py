@@ -153,18 +153,17 @@ DEFAULT_CF_MODEL = "@cf/google/gemma-4-26b-a4b-it"
 
 
 def cloudflare_json(prompt):
-    """Generate one script through Workers AI. No paid-provider fallback is used."""
+    """Generate a script through Workers AI, with one correction attempt."""
     account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
     token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
     model = os.environ.get("CLOUDFLARE_MODEL", DEFAULT_CF_MODEL).strip()
 
     if not account_id or not token:
         raise RuntimeError(
-            "Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN. "
-            "Add both as GitHub Actions secrets."
+            "Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN."
         )
     if not model.startswith("@cf/"):
-        raise RuntimeError("CLOUDFLARE_MODEL must be a Workers AI model beginning with @cf/.")
+        raise RuntimeError("CLOUDFLARE_MODEL must begin with @cf/.")
 
     url = (
         "https://api.cloudflare.com/client/v4/accounts/"
@@ -174,78 +173,97 @@ def cloudflare_json(prompt):
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
     }
-    payload = {
-        "messages": [
-            {
-                "role": "system",
-                "content": (
-                    "You are an expert original YouTube Shorts scriptwriter. "
-                    "Follow the user's format exactly. Return only valid JSON, "
-                    "with no markdown fences or commentary."
-                ),
-            },
-            {"role": "user", "content": prompt},
-        ],
-        "temperature": 0.9,
-        "max_tokens": 2400,
-        "chat_template_kwargs": {"enable_thinking": False},
-    }
 
+    current_prompt = prompt
     last_error = None
-    for attempt in range(3):
-        try:
-            response = requests.post(url, headers=headers, json=payload, timeout=180)
-            if response.status_code == 200:
-                body = response.json()
-                result = body.get("result") or {}
-                generated = result.get("response")
-                if not generated:
-                    # Some compatible model responses use chat-completion shape.
-                    choices = result.get("choices") or body.get("choices") or []
-                    if choices:
-                        generated = (
-                            choices[0].get("message", {}).get("content")
-                            or choices[0].get("text")
-                        )
-                if not isinstance(generated, str) or not generated.strip():
-                    raise RuntimeError(f"Cloudflare returned no script text: {str(body)[:500]}")
-                generated = re.sub(
-                    r"^```(?:json)?\\s*|\\s*```$", "", generated.strip(),
-                    flags=re.IGNORECASE | re.MULTILINE
-                ).strip()
-                # If the model adds a short preamble, extract the JSON object.
-                if not generated.startswith("{"):
-                    first, last = generated.find("{"), generated.rfind("}")
-                    if first >= 0 and last > first:
-                        generated = generated[first:last + 1]
-                data = json.loads(generated)
-                validate_script(data)
-                log(f"Fresh script generated with Cloudflare model {model}")
-                return data
 
-            detail = response.text[:700]
-            last_error = f"HTTP {response.status_code}: {detail}"
-            # Do not switch to a paid service or upgrade path. Stop clearly
-            # when the free allowance is exhausted or model capacity is unavailable.
-            if response.status_code in (400, 401, 403):
-                break
-            if response.status_code not in (408, 429, 500, 502, 503, 504):
-                break
-            if attempt < 2:
-                time.sleep(8 * (attempt + 1))
-        except (requests.RequestException, ValueError, KeyError) as exc:
-            last_error = str(exc)
-            if attempt < 2:
-                time.sleep(5 * (attempt + 1))
+    for attempt in range(2):
+        log(f"Generating script (attempt {attempt + 1}/2)...")
+
+        payload = {
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are an expert original YouTube Shorts scriptwriter. "
+                        "Follow the requested format exactly. Return only valid JSON."
+                    ),
+                },
+                {"role": "user", "content": current_prompt},
+            ],
+            "temperature": 0.8,
+            "max_tokens": 2400,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+
+        try:
+            response = requests.post(
+                url, headers=headers, json=payload, timeout=180
+            )
+
+            if response.status_code != 200:
+                last_error = (
+                    f"HTTP {response.status_code}: {response.text[:500]}"
+                )
+                if response.status_code not in (408, 429, 500, 502, 503, 504):
+                    break
+                if attempt == 0:
+                    time.sleep(8)
+                continue
+
+            body = response.json()
+            result = body.get("result") or {}
+            generated = result.get("response")
+
+            if not generated:
+                choices = result.get("choices") or body.get("choices") or []
+                if choices:
+                    generated = (
+                        choices[0].get("message", {}).get("content")
+                        or choices[0].get("text")
+                    )
+
+            if not isinstance(generated, str) or not generated.strip():
+                raise ValueError("Cloudflare returned empty script text.")
+
+            generated = re.sub(
+                r"^```(?:json)?\s*|\s*```$",
+                "",
+                generated.strip(),
+                flags=re.IGNORECASE | re.MULTILINE,
+            ).strip()
+
+            if not generated.startswith("{"):
+                first = generated.find("{")
+                last = generated.rfind("}")
+                if first >= 0 and last > first:
+                    generated = generated[first:last + 1]
+
+            data = json.loads(generated)
+            validate_script(data)
+
+            log(f"Fresh script generated with Cloudflare model {model}")
+            return data
+
         except Exception as exc:
             last_error = str(exc)
-            break
+            log(f"Script attempt failed: {last_error}")
+
+            if attempt == 0:
+                current_prompt = (
+                    prompt
+                    + "\n\nIMPORTANT CORRECTION: Your previous response "
+                    "did not satisfy the requirements. Generate a completely "
+                    "valid corrected JSON script. The combined narration in "
+                    "the scenes must contain 155 to 165 words. Count the words "
+                    "carefully. Do not produce fewer than 155 or more than 165 "
+                    "words. Keep 6 to 8 scenes and preserve every required "
+                    "JSON key. Return ONLY the corrected JSON."
+                )
 
     raise RuntimeError(
-        "Cloudflare Workers AI could not generate the script. "
-        "No paid fallback was attempted. Check the model, token permissions, "
-        "free-plan allowance, and Cloudflare status. Last error: "
-        + str(last_error)
+        "Cloudflare could not generate a valid script after two attempts. "
+        "No paid fallback was attempted. Last error: " + str(last_error)
     )
 
 
