@@ -3,17 +3,17 @@
 Auto YouTube Shorts maker.
 
 Cloudflare Workers AI writes each fresh script -> edge-tts makes the voice and
-word timings -> Pixabay gives free stock footage -> FFmpeg builds the video
+word timings -> Blender creates original game-style 3D scenes -> FFmpeg builds the video
 with burned-in captions -> the YouTube Data API uploads it.
 
 Needs these environment variables:
-  CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, PIXABAY_API_KEY,
-  YT_TOKEN_JSON (not needed for a dry run)
+  CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, YT_TOKEN_JSON (not needed for a dry run)
 Optional:
   CLOUDFLARE_MODEL  model ID (default: @cf/google/gemma-4-26b-a4b-it)
   SERIES            horror | romance | random | advice (default: rotate)
   DRY_RUN           "true" = build video but do not upload/save progress
   YT_PRIVACY        private | unlisted | public (default: private)
+  VISUAL_STYLE      random | roblox | game (default: random)
 """
 import asyncio
 import json
@@ -45,7 +45,6 @@ SERIES = {
         "voice": "en-GB-RyanNeural",
         "rate": "-8%",
         "grade": "eq=brightness=-0.10:saturation=0.65:contrast=1.1",
-        "fallback_q": "dark forest night",
         "hashtags": "#horrorstories #scarystories #creepy",
         "brief": (
             "a suspenseful, creepy horror story. Build dread and atmosphere, not gore. "
@@ -59,7 +58,6 @@ SERIES = {
         "voice": "en-US-AriaNeural",
         "rate": "-3%",
         "grade": "eq=brightness=0.02:saturation=1.1",
-        "fallback_q": "sunset city couple silhouette",
         "hashtags": "#lovestory #romance #relationships",
         "brief": (
             "a warm, emotional, clean romance story (no explicit content). Think slow-burn, "
@@ -71,7 +69,6 @@ SERIES = {
         "voice": "en-US-GuyNeural",
         "rate": "+0%",
         "grade": "",
-        "fallback_q": "city night lights",
         "hashtags": "#storytime #shortstory #stories",
         "brief": (
             "a complete, surprising short story with a twist ending. Any genre: mystery, "
@@ -83,7 +80,6 @@ SERIES = {
         "voice": "en-US-JennyNeural",
         "rate": "+0%",
         "grade": "eq=brightness=0.02:saturation=1.05",
-        "fallback_q": "woman thinking window",
         "hashtags": "#relationshipadvice #dating #lovetips",
         "brief": (
             "practical, kind, honest relationship advice on one specific situation "
@@ -99,21 +95,18 @@ Rules:
 - Completely original. No real people, brands, or copyrighted characters.
 - No graphic gore, no explicit sexual content, no hate, nothing that encourages self-harm.
 - Spoken style: simple words, short sentences, strong hook in the very first sentence.
-- Total narration between 140 and 180 words across all scenes. Aim for 155-165 words.
-- Count the narration words before returning the JSON. Do not include titles, summaries, tags, or keywords in that count.
-- The JSON must have exactly the four top-level keys shown below. Do not add any other top-level keys.
+- Total narration between 140 and 180 words across all scenes.
 Return ONLY valid JSON with exactly these keys:
 {
   "story_title": "short catchy title, under 60 characters, no hashtags",
   "scenes": [
     {"text": "narration for this scene, 1-3 sentences",
-     "keywords": "2-3 word English stock-footage search phrase that fits the scene visually"}
+     "keywords": "2-3 short visual cues describing the setting and objects"}
   ],
   "summary": "2-3 sentence summary of everything that has happened so far (for continuity)",
   "tags": ["5 to 8 short tags without # symbols"]
 }
-Use 6 to 8 scenes. Keywords must be concrete and easy to film (places, weather, objects,
-nature, silhouettes, streets), never names of people or characters."""
+Use 6 to 8 scenes. Keywords must be concrete visual cues (locations, weather, objects, lighting), never names of people or characters."""
 
 
 # --------------------------------------------------------------------------- helpers
@@ -154,139 +147,109 @@ def save_state(state):
 DEFAULT_CF_MODEL = "@cf/google/gemma-4-26b-a4b-it"
 
 
-def _extract_json_object(generated):
-    """Extract a JSON object from a model response, including fenced output."""
-    if not isinstance(generated, str) or not generated.strip():
-        raise ValueError("Cloudflare returned empty script text")
-    text = generated.strip()
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text,
-                  flags=re.IGNORECASE | re.MULTILINE).strip()
-    first = text.find("{")
-    last = text.rfind("}")
-    if first < 0 or last <= first:
-        raise ValueError("The AI response did not contain a JSON object")
-    return json.loads(text[first:last + 1])
-
-
-def _normalise_script(data):
-    """Normalise common harmless key variations without inventing story content."""
-    if not isinstance(data, dict):
-        raise ValueError("script must be a JSON object")
-
-    def first_value(*names):
-        for name in names:
-            value = data.get(name)
-            if value is not None:
-                return value
-        return None
-
-    title = first_value("story_title", "title", "video_title", "name")
-    summary = first_value("summary", "story_summary", "continuity_summary", "description")
-    scenes = first_value("scenes", "story_scenes", "script", "segments")
-    tags = first_value("tags", "hashtags", "keywords", "video_tags")
-
-    if isinstance(scenes, list):
-        fixed_scenes = []
-        for scene in scenes:
-            if not isinstance(scene, dict):
-                fixed_scenes.append(scene)
-                continue
-            fixed_scenes.append({
-                "text": scene.get("text", scene.get("narration", scene.get("voiceover", scene.get("script")))),
-                "keywords": scene.get("keywords", scene.get("visual_keywords", scene.get("footage_keywords", scene.get("visual")))),
-            })
-        scenes = fixed_scenes
-
-    # Keep only the four fields consumed by the rest of this program.
-    return {
-        "story_title": title,
-        "scenes": scenes,
-        "summary": summary if isinstance(summary, str) else "",
-        "tags": tags,
-    }
-
-
 def cloudflare_json(prompt):
-    """Generate and validate a fresh script through Workers AI; never use paid fallback."""
+    """Generate one script through Workers AI. No paid-provider fallback is used."""
     account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
     token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
     model = os.environ.get("CLOUDFLARE_MODEL", DEFAULT_CF_MODEL).strip()
 
     if not account_id or not token:
-        raise RuntimeError("Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN.")
+        raise RuntimeError(
+            "Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN. "
+            "Add both as GitHub Actions secrets."
+        )
     if not model.startswith("@cf/"):
-        raise RuntimeError("CLOUDFLARE_MODEL must begin with @cf/.")
+        raise RuntimeError("CLOUDFLARE_MODEL must be a Workers AI model beginning with @cf/.")
 
-    url = ("https://api.cloudflare.com/client/v4/accounts/" f"{account_id}/ai/run/{model}")
-    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    url = (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        f"{account_id}/ai/run/{model}"
+    )
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "You are an expert original YouTube Shorts scriptwriter. "
+                    "Follow the user's format exactly. Return only valid JSON, "
+                    "with no markdown fences or commentary."
+                ),
+            },
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.9,
+        "max_tokens": 2400,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }
 
-    current_prompt = prompt + "\n\nOUTPUT REQUIREMENTS: Return one JSON object only. It must contain exactly four top-level keys: story_title, scenes, summary, tags. Use 6 to 8 scenes. Each scene must contain exactly text and keywords. Aim for 155 to 165 narration words in total. Count the words before responding."
     last_error = None
-
     for attempt in range(3):
-        log(f"Generating script (attempt {attempt + 1}/3)...")
-        payload = {
-            "messages": [
-                {"role": "system", "content": (
-                    "You write original YouTube Shorts scripts. Obey the requested JSON schema exactly. "
-                    "Do not add commentary, markdown, or extra keys. Return valid JSON only."
-                )},
-                {"role": "user", "content": current_prompt},
-            ],
-            "temperature": 0.65,
-            "max_tokens": 3000,
-            "chat_template_kwargs": {"enable_thinking": False},
-        }
-
         try:
             response = requests.post(url, headers=headers, json=payload, timeout=180)
-            if response.status_code != 200:
-                last_error = f"HTTP {response.status_code}: {response.text[:700]}"
-                if response.status_code not in (408, 429, 500, 502, 503, 504):
-                    break
-                if attempt < 2:
-                    time.sleep(8 * (attempt + 1))
-                continue
+            if response.status_code == 200:
+                body = response.json()
+                result = body.get("result") or {}
+                generated = result.get("response")
+                if not generated:
+                    # Some compatible model responses use chat-completion shape.
+                    choices = result.get("choices") or body.get("choices") or []
+                    if choices:
+                        generated = (
+                            choices[0].get("message", {}).get("content")
+                            or choices[0].get("text")
+                        )
+                if not isinstance(generated, str) or not generated.strip():
+                    raise RuntimeError(f"Cloudflare returned no script text: {str(body)[:500]}")
+                generated = re.sub(
+                    r"^```(?:json)?\\s*|\\s*```$", "", generated.strip(),
+                    flags=re.IGNORECASE | re.MULTILINE
+                ).strip()
+                # If the model adds a short preamble, extract the JSON object.
+                if not generated.startswith("{"):
+                    first, last = generated.find("{"), generated.rfind("}")
+                    if first >= 0 and last > first:
+                        generated = generated[first:last + 1]
+                data = json.loads(generated)
+                validate_script(data)
+                log(f"Fresh script generated with Cloudflare model {model}")
+                return data
 
-            body = response.json()
-            result = body.get("result") or {}
-            generated = result.get("response")
-            if not generated:
-                choices = result.get("choices") or body.get("choices") or []
-                if choices:
-                    generated = (choices[0].get("message", {}).get("content")
-                                 or choices[0].get("text"))
-
-            data = _normalise_script(_extract_json_object(generated))
-            validate_script(data)
-            log(f"Fresh script generated with Cloudflare model {model}")
-            return data
-
+            detail = response.text[:700]
+            last_error = f"HTTP {response.status_code}: {detail}"
+            # Do not switch to a paid service or upgrade path. Stop clearly
+            # when the free allowance is exhausted or model capacity is unavailable.
+            if response.status_code in (400, 401, 403):
+                break
+            if response.status_code not in (408, 429, 500, 502, 503, 504):
+                break
+            if attempt < 2:
+                time.sleep(8 * (attempt + 1))
+        except (requests.RequestException, ValueError, KeyError) as exc:
+            last_error = str(exc)
+            if attempt < 2:
+                time.sleep(5 * (attempt + 1))
         except Exception as exc:
             last_error = str(exc)
-            log(f"Script attempt failed: {last_error}")
-            if attempt < 2:
-                current_prompt = (
-                    prompt + "\n\nYour previous response failed validation for this reason: "
-                    + last_error + "\nGenerate a corrected complete script now. Do not explain the correction. "
-                    "Return ONLY valid JSON with exactly these four top-level keys: story_title, scenes, summary, tags. "
-                    "The scenes array must have 6 to 8 objects, each with text and keywords. "
-                    "The combined scene text must contain 155 to 165 words. Count carefully. "
-                    "Use no extra top-level keys and no markdown fences."
-                )
+            break
 
     raise RuntimeError(
-        "Cloudflare could not generate a valid script after three attempts. "
-        "No paid fallback was attempted. Last error: " + str(last_error)
+        "Cloudflare Workers AI could not generate the script. "
+        "No paid fallback was attempted. Check the model, token permissions, "
+        "free-plan allowance, and Cloudflare status. Last error: "
+        + str(last_error)
     )
+
 
 def validate_script(d):
     if not isinstance(d, dict):
         raise ValueError("script must be a JSON object")
     required = {"story_title", "scenes", "summary", "tags"}
-    missing = required - set(d)
-    if missing:
-        raise ValueError(f"script is missing required keys: {sorted(missing)}")
+    if set(d) != required:
+        raise ValueError(f"script keys must be exactly {sorted(required)}")
     if not isinstance(d["story_title"], str) or not d["story_title"].strip():
         raise ValueError("no title")
     if len(d["story_title"].strip()) > 60:
@@ -299,7 +262,7 @@ def validate_script(d):
         if not isinstance(scene.get("text"), str) or not scene["text"].strip():
             raise ValueError("scene narration is empty")
         if not isinstance(scene.get("keywords"), str) or not scene["keywords"].strip():
-            raise ValueError("scene stock-footage keywords are empty")
+            raise ValueError("scene visual keywords are empty")
     word_count = sum(len(scene["text"].split()) for scene in d["scenes"])
     if not 140 <= word_count <= 180:
         raise ValueError(f"narration must be 140-180 words; received {word_count}")
@@ -372,38 +335,61 @@ def fallback_words(text, duration):
     return [(i * step, (i + 1) * step, w) for i, w in enumerate(ws)]
 
 
-# --------------------------------------------------------------------------- footage
+# --------------------------------------------------------------------------- game-style 3D scene generation
 
-def fetch_clip(keywords, fallback_q, dest, used):
-    key = os.environ["PIXABAY_API_KEY"]
-    words = keywords.split()
-    queries = [keywords, " ".join(words[:2]), words[0] if words else fallback_q, fallback_q]
-    for q in queries:
-        try:
-            r = requests.get("https://pixabay.com/api/videos/",
-                             params={"key": key, "q": q[:100], "per_page": 25, "safesearch": "true"},
-                             timeout=30)
-            r.raise_for_status()
-            hits = [h for h in r.json().get("hits", []) if h["id"] not in used]
-        except Exception as e:  # noqa: BLE001
-            log(f"Pixabay search failed for '{q}': {e}")
-            continue
-        random.shuffle(hits)
-        for h in hits:
-            v = h["videos"].get("medium") or h["videos"].get("small")
-            if not v or not v.get("url"):
-                continue
-            try:
-                with requests.get(v["url"], stream=True, timeout=60) as resp:
-                    resp.raise_for_status()
-                    with open(dest, "wb") as f:
-                        for chunk in resp.iter_content(1 << 16):
-                            f.write(chunk)
-                used.add(h["id"])
-                return dest
-            except Exception as e:  # noqa: BLE001
-                log(f"Download failed, trying another clip: {e}")
-    raise RuntimeError(f"No footage found for '{keywords}'")
+def choose_visual_style(name, cfg, st):
+    requested = os.environ.get("VISUAL_STYLE", "random").strip().lower()
+    if requested not in ("", "random", "roblox", "game"):
+        raise RuntimeError("VISUAL_STYLE must be random, roblox, or game")
+    # Serial stories keep their first part's style and character seed.
+    if cfg["kind"] == "serial" and st.get("part", 1) > 1 and st.get("visual_style"):
+        return st["visual_style"], int(st.get("character_seed", 271828))
+    style = random.choice(["roblox", "game"]) if requested in ("", "random") else requested
+    seed = random.randint(100000, 999999)
+    if cfg["kind"] == "serial":
+        st["visual_style"] = style
+        st["character_seed"] = seed
+    return style, seed
+
+
+def render_game_scenes(scenes, style, seed, audio_path, words, final_path):
+    blender = shutil.which("blender")
+    if not blender:
+        raise RuntimeError("Blender is not installed. Install Blender in the GitHub Actions workflow.")
+    scene_json = TMP / "scenes.json"
+    scene_json.write_text(json.dumps(scenes, ensure_ascii=False), encoding="utf-8")
+    image_dir = TMP / "game_frames"
+    image_dir.mkdir(parents=True, exist_ok=True)
+    script = ROOT / "game_renderer.py"
+    log(f"Rendering original {style} 3D game scenes with Blender...")
+    run([blender, "-b", "--python", str(script), "--", str(scene_json), style, str(seed), str(image_dir)])
+    duration = probe_duration(audio_path) + 0.5
+    weights = [max(1, len(s["text"].split())) for s in scenes]
+    total = sum(weights)
+    segments = []
+    for i, wt in enumerate(weights):
+        seg_duration = duration * wt / total
+        frame_pattern = image_dir / f"scene_{i:02d}" / "frame_%04d.png"
+        loop_clip = TMP / f"loop{i}.mp4"
+        seg = TMP / f"seg{i}.mp4"
+        # Each scene has a short loop of animated 3D character movement.
+        run(["ffmpeg", "-y", "-framerate", "12", "-i", str(frame_pattern),
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "25",
+             "-pix_fmt", "yuv420p", str(loop_clip)])
+        run(["ffmpeg", "-y", "-stream_loop", "-1", "-i", str(loop_clip), "-t", f"{seg_duration:.3f}",
+             "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps={FPS}",
+             "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "25",
+             "-pix_fmt", "yuv420p", str(seg)])
+        segments.append(seg)
+        log(f"  game scene {i + 1}/{len(scenes)} assembled")
+    (TMP / "list.txt").write_text("".join(f"file '{p.name}'\n" for p in segments))
+    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "video.mp4"], cwd=TMP)
+    make_ass(words, TMP / "subs.ass")
+    run(["ffmpeg", "-y", "-i", "video.mp4", "-i", Path(audio_path).name,
+         "-vf", "subtitles=subs.ass", "-map", "0:v", "-map", "1:a",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p",
+         "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", "final.mp4"], cwd=TMP)
+    shutil.move(str(TMP / "final.mp4"), str(final_path))
 
 
 # --------------------------------------------------------------------------- video
@@ -539,14 +525,12 @@ def main():
     if not words:
         words = fallback_words(narration, probe_duration(audio))
 
-    log("Downloading footage...")
-    used, clips = set(), []
-    for i, s in enumerate(scenes):
-        clips.append(fetch_clip(s["keywords"], cfg["fallback_q"], TMP / f"clip{i}.mp4", used))
+    visual_style, character_seed = choose_visual_style(name, cfg, st)
+    log(f"Visual style: {visual_style} (character seed {character_seed})")
 
-    log("Rendering video...")
+    log("Rendering game-style video...")
     final = OUT / "final.mp4"
-    render(scenes, clips, audio, words, cfg["grade"], final)
+    render_game_scenes(scenes, visual_style, character_seed, audio, words, final)
     log(f"Video ready: {final} ({probe_duration(final):.0f}s)")
 
     if dry:
@@ -557,7 +541,7 @@ def main():
             + (f"Part {st['part']} of {cfg['parts']}. Follow for the next part!\n\n"
                if cfg["kind"] == "serial" else "")
             + f"#Shorts {cfg['hashtags']}\n\n"
-            "Fictional story. Narrated with an AI voice. Stock footage from Pixabay.")
+            "Fictional story. Narrated with an AI voice. Original procedural 3D game-style scenes.")
     tags = [clean(t)[:30] for t in script["tags"]][:8] + ["shorts"]
     privacy = os.environ.get("YT_PRIVACY", "private").strip() or "private"
     log(f"Uploading ({privacy})...")
