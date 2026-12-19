@@ -2,17 +2,18 @@
 """
 Auto YouTube Shorts maker.
 
-Gemini writes the script (the only AI step) -> edge-tts makes the voice and
+Cloudflare Workers AI writes each fresh script -> edge-tts makes the voice and
 word timings -> Pixabay gives free stock footage -> FFmpeg builds the video
 with burned-in captions -> the YouTube Data API uploads it.
 
 Needs these environment variables:
-  GEMINI_API_KEY, PIXABAY_API_KEY, YT_TOKEN_JSON (not needed for a dry run)
+  CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, PIXABAY_API_KEY,
+  YT_TOKEN_JSON (not needed for a dry run)
 Optional:
-  SERIES      horror | romance | random | advice   (default: rotate automatically)
-  DRY_RUN     "true" = build the video but do not upload or save progress
-  YT_PRIVACY  private | unlisted | public           (default: private)
-  GEMINI_MODEL  force a specific Gemini model name
+  CLOUDFLARE_MODEL  model ID (default: @cf/google/gemma-4-26b-a4b-it)
+  SERIES            horror | romance | random | advice (default: rotate)
+  DRY_RUN           "true" = build video but do not upload/save progress
+  YT_PRIVACY        private | unlisted | public (default: private)
 """
 import asyncio
 import json
@@ -146,84 +147,136 @@ def save_state(state):
     STATE_FILE.write_text(json.dumps(state, indent=2))
 
 
-# --------------------------------------------------------------------------- Gemini
+# --------------------------------------------------------------------------- Cloudflare Workers AI
 
-def candidate_models(key):
-    forced = os.environ.get("GEMINI_MODEL", "").strip()
-    if forced:
-        return [forced]
-    try:
-        r = requests.get("https://generativelanguage.googleapis.com/v1beta/models",
-                         params={"pageSize": 200}, headers={"x-goog-api-key": key}, timeout=30)
-        r.raise_for_status()
-        names = []
-        for m in r.json().get("models", []):
-            n = m["name"].split("/")[-1]
-            if "generateContent" not in m.get("supportedGenerationMethods", []):
-                continue
-            if not n.startswith("gemini"):
-                continue
-            if any(x in n for x in ("image", "tts", "live", "audio", "embedding", "robotics",
-                                   "computer", "vision", "pro", "omni", "native")):
-                continue
-            names.append(n)
-
-        def unstable(n):
-            return "preview" in n or "exp" in n
-
-        # stable models first, flash-lite before flash (higher free limits), newest names first
-        stable = sorted([n for n in names if not unstable(n)], reverse=True)
-        stable.sort(key=lambda n: "lite" not in n)
-        beta = sorted([n for n in names if unstable(n)], reverse=True)
-        cands = (stable + beta)[:6]
-        if cands:
-            return cands
-    except Exception as e:  # noqa: BLE001
-        log(f"Could not list Gemini models ({e}); using fallback names")
-    return ["gemini-flash-lite-latest", "gemini-flash-latest"]
+DEFAULT_CF_MODEL = "@cf/google/gemma-4-26b-a4b-it"
 
 
-def gemini_json(prompt):
-    key = os.environ["GEMINI_API_KEY"]
-    last_err = None
-    for model in candidate_models(key):
-        for attempt in range(2):
-            try:
-                r = requests.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                    headers={"x-goog-api-key": key, "Content-Type": "application/json"},
-                    json={
-                        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                        "generationConfig": {"temperature": 1.0,
-                                             "responseMimeType": "application/json"},
-                    },
-                    timeout=120,
-                )
-                if r.status_code == 200:
-                    parts = r.json()["candidates"][0]["content"]["parts"]
-                    text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
-                    text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
-                    data = json.loads(text)
-                    validate_script(data)
-                    log(f"Script written with {model}")
-                    return data
-                last_err = f"{model}: HTTP {r.status_code} {r.text[:200]}"
-                if r.status_code in (429, 500, 503):
-                    time.sleep(5)
-                else:
-                    break  # try the next model
-            except Exception as e:  # noqa: BLE001
-                last_err = f"{model}: {e}"
-    raise RuntimeError(f"Gemini failed. Last error: {last_err}")
+def cloudflare_json(prompt):
+    """Generate one script through Workers AI. No paid-provider fallback is used."""
+    account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+    model = os.environ.get("CLOUDFLARE_MODEL", DEFAULT_CF_MODEL).strip()
+
+    if not account_id or not token:
+        raise RuntimeError(
+            "Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN. "
+            "Add both as GitHub Actions secrets."
+        )
+    if not model.startswith("@cf/"):
+        raise RuntimeError("CLOUDFLARE_MODEL must be a Workers AI model beginning with @cf/.")
+
+    url = (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        f"{account_id}/ai/run/{model}"
+    )
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "You are an expert original YouTube Shorts scriptwriter. "
+                    "Follow the user's format exactly. Return only valid JSON, "
+                    "with no markdown fences or commentary."
+                ),
+            },
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.9,
+        "max_tokens": 2400,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }
+
+    last_error = None
+    for attempt in range(3):
+        try:
+            response = requests.post(url, headers=headers, json=payload, timeout=180)
+            if response.status_code == 200:
+                body = response.json()
+                result = body.get("result") or {}
+                generated = result.get("response")
+                if not generated:
+                    # Some compatible model responses use chat-completion shape.
+                    choices = result.get("choices") or body.get("choices") or []
+                    if choices:
+                        generated = (
+                            choices[0].get("message", {}).get("content")
+                            or choices[0].get("text")
+                        )
+                if not isinstance(generated, str) or not generated.strip():
+                    raise RuntimeError(f"Cloudflare returned no script text: {str(body)[:500]}")
+                generated = re.sub(
+                    r"^```(?:json)?\\s*|\\s*```$", "", generated.strip(),
+                    flags=re.IGNORECASE | re.MULTILINE
+                ).strip()
+                # If the model adds a short preamble, extract the JSON object.
+                if not generated.startswith("{"):
+                    first, last = generated.find("{"), generated.rfind("}")
+                    if first >= 0 and last > first:
+                        generated = generated[first:last + 1]
+                data = json.loads(generated)
+                validate_script(data)
+                log(f"Fresh script generated with Cloudflare model {model}")
+                return data
+
+            detail = response.text[:700]
+            last_error = f"HTTP {response.status_code}: {detail}"
+            # Do not switch to a paid service or upgrade path. Stop clearly
+            # when the free allowance is exhausted or model capacity is unavailable.
+            if response.status_code in (400, 401, 403):
+                break
+            if response.status_code not in (408, 429, 500, 502, 503, 504):
+                break
+            if attempt < 2:
+                time.sleep(8 * (attempt + 1))
+        except (requests.RequestException, ValueError, KeyError) as exc:
+            last_error = str(exc)
+            if attempt < 2:
+                time.sleep(5 * (attempt + 1))
+        except Exception as exc:
+            last_error = str(exc)
+            break
+
+    raise RuntimeError(
+        "Cloudflare Workers AI could not generate the script. "
+        "No paid fallback was attempted. Check the model, token permissions, "
+        "free-plan allowance, and Cloudflare status. Last error: "
+        + str(last_error)
+    )
 
 
 def validate_script(d):
-    assert isinstance(d.get("scenes"), list) and 3 <= len(d["scenes"]) <= 12, "bad scenes"
-    for s in d["scenes"]:
-        assert s.get("text", "").strip() and s.get("keywords", "").strip(), "bad scene"
-    assert d.get("story_title", "").strip(), "no title"
-    d.setdefault("summary", "")
-    d.setdefault("tags", [])
+    if not isinstance(d, dict):
+        raise ValueError("script must be a JSON object")
+    required = {"story_title", "scenes", "summary", "tags"}
+    if set(d) != required:
+        raise ValueError(f"script keys must be exactly {sorted(required)}")
+    if not isinstance(d["story_title"], str) or not d["story_title"].strip():
+        raise ValueError("no title")
+    if len(d["story_title"].strip()) > 60:
+        raise ValueError("title must be under 60 characters")
+    if not isinstance(d["scenes"], list) or not 6 <= len(d["scenes"]) <= 8:
+        raise ValueError("script must contain 6 to 8 scenes")
+    for scene in d["scenes"]:
+        if not isinstance(scene, dict):
+            raise ValueError("each scene must be an object")
+        if not isinstance(scene.get("text"), str) or not scene["text"].strip():
+            raise ValueError("scene narration is empty")
+        if not isinstance(scene.get("keywords"), str) or not scene["keywords"].strip():
+            raise ValueError("scene stock-footage keywords are empty")
+    word_count = sum(len(scene["text"].split()) for scene in d["scenes"])
+    if not 140 <= word_count <= 180:
+        raise ValueError(f"narration must be 140-180 words; received {word_count}")
+    if not isinstance(d["summary"], str):
+        raise ValueError("summary must be text")
+    if not isinstance(d["tags"], list) or not 5 <= len(d["tags"]) <= 8:
+        raise ValueError("script must contain 5 to 8 tags")
+    if not all(isinstance(tag, str) and tag.strip() for tag in d["tags"]):
+        raise ValueError("tags must be non-empty strings")
 
 
 def build_prompt(name, cfg, st, recent):
@@ -436,7 +489,7 @@ def main():
             st["story_title"], st["summary"] = "", ""
 
     log("Writing script...")
-    script = gemini_json(build_prompt(name, cfg, st, recent))
+    script = cloudflare_json(build_prompt(name, cfg, st, recent))
     scenes = [{"text": clean(s["text"]), "keywords": clean(s["keywords"])} for s in script["scenes"]]
     narration = " ".join(s["text"] for s in scenes)
     story_title = clean(script["story_title"])
