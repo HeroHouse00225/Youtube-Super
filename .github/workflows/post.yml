@@ -2,9 +2,8 @@ name: Make and upload a video
 
 on:
   schedule:
-    - cron: "30 12 * * *"
-    - cron: "30 16 * * *"
-
+    - cron: "30 12 * * *"   # 6:00 PM India time
+    - cron: "30 16 * * *"   # 10:00 PM India time
   workflow_dispatch:
     inputs:
       series:
@@ -19,21 +18,23 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: youtube-shorts-publisher
+  cancel-in-progress: false
+
 jobs:
   post:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-
     env:
-      DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
-      SERIES: ${{ github.event.inputs.series || '' }}
+      DRY_RUN: ${{ github.event.inputs.dry_run }}
+      SERIES: ${{ github.event.inputs.series }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_MODEL: "@cf/google/gemma-4-26b-a4b-it"
-      PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+      VISUAL_STYLE: random
       YT_TOKEN_JSON: ${{ secrets.YT_TOKEN_JSON }}
       YT_PRIVACY: ${{ vars.YT_PRIVACY || 'private' }}
-
     steps:
       - uses: actions/checkout@v4
 
@@ -43,7 +44,7 @@ jobs:
           cache: pip
 
       - name: Install ffmpeg and fonts
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg blender fonts-dejavu-core
 
       - name: Install Python packages
         run: pip install -r requirements.txt
