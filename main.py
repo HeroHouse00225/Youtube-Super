@@ -429,6 +429,7 @@ def choose_visual_style(name, cfg, state):
     return style, seed
 
 
+
 def render_game_scenes(scenes, style, seed, audio_path, words, final_path):
     blender = shutil.which("blender")
     if not blender:
@@ -450,15 +451,18 @@ def render_game_scenes(scenes, style, seed, audio_path, words, final_path):
 
     log(f"Rendering original {style} 3D game scenes with Blender...")
 
-   blender_output = run([
-    blender,"-b","--python-exit-code", "1","--python", str(renderer_script),"--",
-    str(scene_json), style, str(seed), str(image_dir)
-])
+    blender_output = run([
+        blender,
+        "-b",
+        "--python-exit-code", "1",
+        "--python", str(renderer_script),
+        "--",
+        str(scene_json), style, str(seed), str(image_dir)
+    ])
 
     if blender_output.strip():
         print(blender_output, flush=True)
 
-    # Verify that Blender actually created the expected PNG frames.
     for index in range(len(scenes)):
         folder = image_dir / f"scene_{index:02d}"
         frames = sorted(folder.glob("frame_*.png")) if folder.exists() else []
