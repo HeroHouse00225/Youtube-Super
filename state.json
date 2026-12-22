@@ -1,5 +1,5 @@
 {
-  "next": 2,
+  "next": 3,
   "series": {
     "horror": {
       "part": 1,
@@ -22,6 +22,9 @@
     ],
     "romance": [
       "The Forgotten Letter in the Attic"
+    ],
+    "random": [
+      "The Clockmaker's Final Masterpiece"
     ]
   }
 }
