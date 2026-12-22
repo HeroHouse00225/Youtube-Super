@@ -1,5 +1,5 @@
 {
-  "next": 1,
+  "next": 2,
   "series": {
     "horror": {
       "part": 1,
@@ -7,11 +7,21 @@
       "summary": "A person moves into an isolated cabin seeking peace but finds the silence unsettling. At 3 AM, a mysterious presence begins to manifest, culminating in a terrifying encounter with a voice from inside a closet.",
       "visual_style": "roblox",
       "character_seed": 844254
+    },
+    "romance": {
+      "part": 1,
+      "story_title": "The Forgotten Letter in the Attic",
+      "summary": "A young woman discovers a mysterious, decades-old letter hidden in her grandmother's attic. The letter is addressed to a man named Julian and contains a cryptic warning. As she reads, she hears an unexpected sound from downstairs.",
+      "visual_style": "game",
+      "character_seed": 842737
     }
   },
   "recent": {
     "horror": [
       "The Uninvited Knock"
+    ],
+    "romance": [
+      "The Forgotten Letter in the Attic"
     ]
   }
 }
