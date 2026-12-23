@@ -1,5 +1,5 @@
 {
-  "next": 3,
+  "next": 4,
   "series": {
     "horror": {
       "part": 1,
@@ -25,6 +25,9 @@
     ],
     "random": [
       "The Clockmaker's Final Masterpiece"
+    ],
+    "advice": [
+      "How to Handle Constant Small Arguments"
     ]
   }
 }
