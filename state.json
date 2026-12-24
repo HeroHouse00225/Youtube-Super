@@ -1,10 +1,10 @@
 {
-  "next": 4,
+  "next": 5,
   "series": {
     "horror": {
-      "part": 1,
+      "part": 2,
       "story_title": "The Uninvited Knock",
-      "summary": "A person moves into an isolated cabin seeking peace but finds the silence unsettling. At 3 AM, a mysterious presence begins to manifest, culminating in a terrifying encounter with a voice from inside a closet.",
+      "summary": "A person moves into an isolated cabin only to find the silence unsettling. After hearing a terrifying voice from inside their closet at 3 AM, they investigate the empty space, only to realize something is standing right behind them as the bedroom door locks shut.",
       "visual_style": "roblox",
       "character_seed": 844254
     },
