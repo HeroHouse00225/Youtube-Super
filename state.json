@@ -1,5 +1,5 @@
 {
-  "next": 5,
+  "next": 6,
   "series": {
     "horror": {
       "part": 2,
@@ -9,9 +9,9 @@
       "character_seed": 844254
     },
     "romance": {
-      "part": 1,
+      "part": 2,
       "story_title": "The Forgotten Letter in the Attic",
-      "summary": "A young woman discovers a mysterious, decades-old letter hidden in her grandmother's attic. The letter is addressed to a man named Julian and contains a cryptic warning. As she reads, she hears an unexpected sound from downstairs.",
+      "summary": "A young woman finds a cryptic warning letter addressed to Julian in her grandmother's attic. As she reads it, she hears strange noises downstairs. Now, she realizes a dark shadow is moving through the house and someone is actively climbing the stairs toward her.",
       "visual_style": "game",
       "character_seed": 842737
     }
