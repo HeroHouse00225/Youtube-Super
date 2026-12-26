@@ -1,5 +1,5 @@
 {
-  "next": 7,
+  "next": 8,
   "series": {
     "horror": {
       "part": 2,
@@ -28,7 +28,8 @@
       "The Library of Lost Echoes"
     ],
     "advice": [
-      "How to Handle Constant Small Arguments"
+      "How to Handle Constant Small Arguments",
+      "How to Handle a Partner Who Won't Listen"
     ]
   }
 }
