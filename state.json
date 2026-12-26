@@ -1,5 +1,5 @@
 {
-  "next": 6,
+  "next": 7,
   "series": {
     "horror": {
       "part": 2,
@@ -24,7 +24,8 @@
       "The Forgotten Letter in the Attic"
     ],
     "random": [
-      "The Clockmaker's Final Masterpiece"
+      "The Clockmaker's Final Masterpiece",
+      "The Library of Lost Echoes"
     ],
     "advice": [
       "How to Handle Constant Small Arguments"
