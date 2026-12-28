@@ -1,5 +1,5 @@
 {
-  "next": 10,
+  "next": 11,
   "series": {
     "horror": {
       "part": 3,
@@ -25,7 +25,8 @@
     ],
     "random": [
       "The Clockmaker's Final Masterpiece",
-      "The Library of Lost Echoes"
+      "The Library of Lost Echoes",
+      "The Last Signal from Sector Seven"
     ],
     "advice": [
       "How to Handle Constant Small Arguments",
