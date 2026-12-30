@@ -1,5 +1,5 @@
 {
-  "next": 14,
+  "next": 15,
   "series": {
     "horror": {
       "part": 4,
@@ -26,7 +26,8 @@
     "random": [
       "The Clockmaker's Final Masterpiece",
       "The Library of Lost Echoes",
-      "The Last Signal from Sector Seven"
+      "The Last Signal from Sector Seven",
+      "The Gardener of Eternal Sunlight"
     ],
     "advice": [
       "How to Handle Constant Small Arguments",
