@@ -1,12 +1,12 @@
 {
-  "next": 16,
+  "next": 17,
   "series": {
     "horror": {
-      "part": 4,
-      "story_title": "The Uninvited Knock",
-      "summary": "A person moves into a cabin and hears voices in the closet. Trapped in a locked room with tapping windows and floorboard whispers, they face a dark presence. They eventually find a key in a void, escape the cabin, and wake up in a field, though the key remains.",
-      "visual_style": "roblox",
-      "character_seed": 844254
+      "part": 1,
+      "story_title": "The Midnight Radio Signal",
+      "summary": "A lonely radio operator working a night shift in the desert hears a strange, rhythmic signal. The static turns into a terrifying, layered whisper that suddenly stops when someone begins breathing directly behind them.",
+      "visual_style": "game",
+      "character_seed": 978753
     },
     "romance": {
       "part": 4,
@@ -18,7 +18,8 @@
   },
   "recent": {
     "horror": [
-      "The Uninvited Knock"
+      "The Uninvited Knock",
+      "The Midnight Radio Signal"
     ],
     "romance": [
       "The Forgotten Letter in the Attic"
