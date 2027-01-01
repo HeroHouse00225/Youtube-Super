@@ -1,5 +1,5 @@
 {
-  "next": 17,
+  "next": 18,
   "series": {
     "horror": {
       "part": 1,
@@ -9,11 +9,11 @@
       "character_seed": 978753
     },
     "romance": {
-      "part": 4,
-      "story_title": "The Forgotten Letter in the Attic",
-      "summary": "A woman finds a warning letter in her attic and is hunted by a shadow. She discovers the figure is her grandmother's spirit, who leads her to a hidden box containing family secrets. The mystery ends with the spirit finding peace and the woman reclaiming her home.",
+      "part": 1,
+      "story_title": "The Midnight Bakery Secret",
+      "summary": "Elias investigates a mysterious scent coming from an abandoned bakery that belonged to his grandmother. He discovers a woman inside who looks strikingly familiar and seems to be hiding a deep secret. The encounter ends with a mysterious name and a strange vibration from below.",
       "visual_style": "game",
-      "character_seed": 842737
+      "character_seed": 647437
     }
   },
   "recent": {
@@ -22,7 +22,8 @@
       "The Midnight Radio Signal"
     ],
     "romance": [
-      "The Forgotten Letter in the Attic"
+      "The Forgotten Letter in the Attic",
+      "The Midnight Bakery Secret"
     ],
     "random": [
       "The Clockmaker's Final Masterpiece",
